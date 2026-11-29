@@ -1,5 +1,7 @@
+import asyncio
+from functools import lru_cache
 import os
-from typing import List, Dict
+from typing import Dict, List, Optional
 from dotenv import load_dotenv
 
 from langchain_community.embeddings import HuggingFaceBgeEmbeddings
@@ -8,7 +10,7 @@ from langchain_community.cross_encoders import HuggingFaceCrossEncoder
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnablePassthrough
+from langchain_core.runnables import RunnableLambda, RunnablePassthrough
 from langchain_core.vectorstores import VectorStore
 from langchain_core.documents import Document
 from langchain_classic.retrievers import ContextualCompressionRetriever
@@ -57,7 +59,32 @@ def get_bge_embeddings() -> HuggingFaceBgeEmbeddings:
     )
 
 
-def build_pipeline_3(vectorstore: VectorStore):
+@lru_cache(maxsize=1)
+def _get_cross_encoder() -> HuggingFaceCrossEncoder:
+    return HuggingFaceCrossEncoder(
+        model_name="cross-encoder/ms-marco-MiniLM-L-6-v2"
+    )
+
+
+def _build_retriever(vectorstore: VectorStore):
+    base_retriever = vectorstore.as_retriever(
+        search_type="similarity",
+        search_kwargs={"k": 10},
+    )
+    reranker = CrossEncoderReranker(
+        model=_get_cross_encoder(),
+        top_n=4,
+    )
+    return ContextualCompressionRetriever(
+        base_compressor=reranker,
+        base_retriever=base_retriever,
+    )
+
+
+def build_pipeline_3(
+    vectorstore: VectorStore,
+    retrieved_docs: Optional[List[Document]] = None,
+):
     """
     Pipeline 3 — BGE embeddings + Cross-Encoder reranking (fully free).
     Semantic chunking + BGE-large embeddings + ms-marco cross-encoder rerank.
@@ -78,27 +105,10 @@ def build_pipeline_3(vectorstore: VectorStore):
     Returns:
         LCEL chain that accepts a question string and returns an answer string
     """
-    # Retrieve more candidates than needed — cross-encoder filters down
-    base_retriever = vectorstore.as_retriever(
-        search_type="similarity",
-        search_kwargs={"k": 10},
-    )
-
-    # Cross-encoder reads query + chunk together for deep relevance scoring
-    # This is more accurate than cosine similarity but slower — acceptable
-    # because it only scores 10 candidates, not the entire index
-    cross_encoder = HuggingFaceCrossEncoder(
-        model_name="cross-encoder/ms-marco-MiniLM-L-6-v2"
-    )
-
-    reranker = CrossEncoderReranker(
-        model=cross_encoder,
-        top_n=4,
-    )
-
-    retriever = ContextualCompressionRetriever(
-        base_compressor=reranker,
-        base_retriever=base_retriever,
+    retriever = (
+        _build_retriever(vectorstore)
+        if retrieved_docs is None
+        else RunnableLambda(lambda _: retrieved_docs)
     )
 
     llm = ChatGoogleGenerativeAI(
@@ -134,29 +144,11 @@ async def run_pipeline_3(
     Returns:
         Dict with keys: answer, retrieved_chunks, pipeline_name
     """
-    base_retriever = vectorstore.as_retriever(
-        search_type="similarity",
-        search_kwargs={"k": 10},
-    )
-
-    cross_encoder = HuggingFaceCrossEncoder(
-        model_name="cross-encoder/ms-marco-MiniLM-L-6-v2"
-    )
-
-    reranker = CrossEncoderReranker(
-        model=cross_encoder,
-        top_n=4,
-    )
-
-    retriever = ContextualCompressionRetriever(
-        base_compressor=reranker,
-        base_retriever=base_retriever,
-    )
-
-    retrieved_docs = retriever.invoke(question)
+    retriever = _build_retriever(vectorstore)
+    retrieved_docs = await asyncio.to_thread(retriever.invoke, question)
     retrieved_chunks = [doc.page_content for doc in retrieved_docs]
 
-    chain = build_pipeline_3(vectorstore)
+    chain = build_pipeline_3(vectorstore, retrieved_docs)
 
     # Note: BGE embeddings and cross-encoder are free (local)
     # callback only captures GPT-4o-mini LLM cost

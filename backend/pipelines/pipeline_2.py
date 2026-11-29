@@ -1,5 +1,6 @@
+import asyncio
 import os
-from typing import List, Dict
+from typing import Dict, List, Optional
 from dotenv import load_dotenv
 
 from langchain_cohere import CohereRerank
@@ -7,7 +8,7 @@ from langchain_cohere import CohereRerank
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnablePassthrough
+from langchain_core.runnables import RunnableLambda, RunnablePassthrough
 from langchain_core.vectorstores import VectorStore
 from langchain_core.documents import Document
 from langchain_classic.retrievers import ContextualCompressionRetriever
@@ -35,7 +36,26 @@ def format_docs(docs: List[Document]) -> str:
     return "\n\n".join(doc.page_content for doc in docs)
 
 
-def build_pipeline_2(vectorstore: VectorStore):
+def _build_retriever(vectorstore: VectorStore):
+    base_retriever = vectorstore.as_retriever(
+        search_type="similarity",
+        search_kwargs={"k": 10},
+    )
+    reranker = CohereRerank(
+        model="rerank-english-v3.0",
+        top_n=4,
+        cohere_api_key=os.getenv("COHERE_API_KEY"),
+    )
+    return ContextualCompressionRetriever(
+        base_compressor=reranker,
+        base_retriever=base_retriever,
+    )
+
+
+def build_pipeline_2(
+    vectorstore: VectorStore,
+    retrieved_docs: Optional[List[Document]] = None,
+):
     """
     Pipeline 2 — Cohere embeddings + Cohere neural reranking.
     Recursive 1024-token chunking + Cohere embeddings + Cohere Rerank v3.
@@ -55,24 +75,10 @@ def build_pipeline_2(vectorstore: VectorStore):
     Returns:
         LCEL chain that accepts a question string and returns an answer string
     """
-    # Retrieve more candidates than needed — reranker will filter down
-    base_retriever = vectorstore.as_retriever(
-        search_type="similarity",
-        search_kwargs={"k": 10},
-    )
-
-    # Cohere reranker re-scores the 10 candidates and keeps only top 4
-    reranker = CohereRerank(
-        model="rerank-english-v3.0",
-        top_n=4,
-        cohere_api_key=os.getenv("COHERE_API_KEY"),
-    )
-
-    # ContextualCompressionRetriever wraps base retriever + reranker together
-    # It first calls base_retriever, then passes results through the reranker
-    retriever = ContextualCompressionRetriever(
-        base_compressor=reranker,
-        base_retriever=base_retriever,
+    retriever = (
+        _build_retriever(vectorstore)
+        if retrieved_docs is None
+        else RunnableLambda(lambda _: retrieved_docs)
     )
 
     llm = ChatGoogleGenerativeAI(
@@ -107,26 +113,11 @@ async def run_pipeline_2(
     Returns:
         Dict with keys: answer, retrieved_chunks, pipeline_name
     """
-    base_retriever = vectorstore.as_retriever(
-        search_type="similarity",
-        search_kwargs={"k": 10},
-    )
-
-    reranker = CohereRerank(
-        model="rerank-english-v3.0",
-        top_n=4,
-        cohere_api_key=os.getenv("COHERE_API_KEY"),
-    )
-
-    retriever = ContextualCompressionRetriever(
-        base_compressor=reranker,
-        base_retriever=base_retriever,
-    )
-
-    retrieved_docs = retriever.invoke(question)
+    retriever = _build_retriever(vectorstore)
+    retrieved_docs = await asyncio.to_thread(retriever.invoke, question)
     retrieved_chunks = [doc.page_content for doc in retrieved_docs]
 
-    chain = build_pipeline_2(vectorstore)
+    chain = build_pipeline_2(vectorstore, retrieved_docs)
 
     with get_openai_callback() as cb:
         answer = await chain.ainvoke(
