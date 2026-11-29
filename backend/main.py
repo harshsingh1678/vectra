@@ -19,7 +19,8 @@ os.environ["LANGSMITH_PROJECT"] = os.getenv("LANGSMITH_PROJECT", "rag-pipeline-o
 from fastapi import FastAPI, UploadFile, File, HTTPException  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
-from langchain_openai import OpenAIEmbeddings  # noqa: E402
+# from langchain_openai import OpenAIEmbeddings  # noqa: E402
+from langchain_google_genai import GoogleGenerativeAIEmbeddings  # noqa: E402
 from langchain_cohere import CohereEmbeddings  # noqa: E402
 from backend.utils.document_processor import DocumentProcessor  # noqa: E402
 from backend.utils.vector_store_manager import (  # noqa: E402
@@ -68,8 +69,12 @@ async def lifespan(app: FastAPI):
 
         # Initialize embeddings for each pipeline
         logger.info("Loading embedding models...")
-        openai_embeddings = OpenAIEmbeddings(
-            api_key=os.getenv("OPENAI_API_KEY")
+        # openai_embeddings = OpenAIEmbeddings(
+        #     api_key=os.getenv("OPENAI_API_KEY")
+        # )
+        openai_embeddings = GoogleGenerativeAIEmbeddings(
+        model="models/text-embedding-004",
+        google_api_key=os.getenv("GOOGLE_API_KEY"),
         )
         cohere_embeddings = CohereEmbeddings(
             model="embed-english-v3.0",
@@ -207,40 +212,63 @@ async def upload_document(file: UploadFile = File(...)):
         semantic_chunks = processor.chunk_semantic(docs)
 
         # Store in ChromaDB — one collection per pipeline
+        # Each pipeline is wrapped in try/except so a single API failure (e.g.
+        # exhausted OpenAI credits) doesn't bring down the whole upload.
         logger.info("Creating vector store collections...")
 
-        vs1 = manager.get_or_create_collection(
-            fixed_chunks, embeddings["openai"], PIPELINE_1
-        )
-        vs2 = manager.get_or_create_collection(
-            recursive_chunks, embeddings["cohere"], PIPELINE_2
-        )
-        vs3 = manager.get_or_create_collection(
-            semantic_chunks, embeddings["bge"], PIPELINE_3
-        )
-        vs4 = manager.get_or_create_collection(
-            fixed_chunks, embeddings["openai"], PIPELINE_4
-        )
+        new_vectorstores = {}
+        new_chains = {}
 
-        # Update app state with new vectorstores and rebuild chains
-        app.state.vectorstores = {
-            PIPELINE_1: vs1,
-            PIPELINE_2: vs2,
-            PIPELINE_3: vs3,
-            PIPELINE_4: vs4,
-        }
+        # Pipeline 1 — fixed 512 + OpenAI embeddings
+        try:
+            vs1 = manager.get_or_create_collection(
+                fixed_chunks, embeddings["openai"], PIPELINE_1
+            )
+            new_vectorstores[PIPELINE_1] = vs1
+            new_chains[PIPELINE_1] = build_pipeline_1(vs1)
+            logger.info("Pipeline 1 (OpenAI) collection created")
+        except Exception as e:
+            logger.warning(f"Pipeline 1 skipped (OpenAI embeddings unavailable): {e}")
 
-        from backend.pipelines.pipeline_1 import build_pipeline_1
-        from backend.pipelines.pipeline_2 import build_pipeline_2
-        from backend.pipelines.pipeline_3 import build_pipeline_3
-        from backend.pipelines.pipeline_4 import build_pipeline_4
+        # Pipeline 2 — recursive 1024 + Cohere embeddings
+        try:
+            vs2 = manager.get_or_create_collection(
+                recursive_chunks, embeddings["cohere"], PIPELINE_2
+            )
+            new_vectorstores[PIPELINE_2] = vs2
+            new_chains[PIPELINE_2] = build_pipeline_2(vs2)
+            logger.info("Pipeline 2 (Cohere) collection created")
+        except Exception as e:
+            logger.warning(f"Pipeline 2 skipped (Cohere embeddings unavailable): {e}")
 
-        app.state.chains = {
-            PIPELINE_1: build_pipeline_1(vs1),
-            PIPELINE_2: build_pipeline_2(vs2),
-            PIPELINE_3: build_pipeline_3(vs3),
-            PIPELINE_4: build_pipeline_4(vs4),
-        }
+        # Pipeline 3 — semantic/recursive + BGE (free, local)
+        try:
+            vs3 = manager.get_or_create_collection(
+                semantic_chunks, embeddings["bge"], PIPELINE_3
+            )
+            new_vectorstores[PIPELINE_3] = vs3
+            new_chains[PIPELINE_3] = build_pipeline_3(vs3)
+            logger.info("Pipeline 3 (BGE) collection created")
+        except Exception as e:
+            logger.warning(f"Pipeline 3 skipped (BGE embeddings unavailable): {e}")
+
+        # Pipeline 4 — fixed 1024 + OpenAI embeddings + MMR
+        try:
+            vs4 = manager.get_or_create_collection(
+                fixed_chunks, embeddings["openai"], PIPELINE_4
+            )
+            new_vectorstores[PIPELINE_4] = vs4
+            new_chains[PIPELINE_4] = build_pipeline_4(vs4)
+            logger.info("Pipeline 4 (OpenAI MMR) collection created")
+        except Exception as e:
+            logger.warning(f"Pipeline 4 skipped (OpenAI embeddings unavailable): {e}")
+
+        if not new_vectorstores:
+            raise Exception("All embedding pipelines failed — check your API keys and credits")
+
+        # Update app state with new vectorstores and rebuilt chains
+        app.state.vectorstores = new_vectorstores
+        app.state.chains = new_chains
 
         logger.info("All collections created and chains rebuilt")
 
@@ -249,6 +277,7 @@ async def upload_document(file: UploadFile = File(...)):
             "status": "success",
             "filename": file.filename,
             "pages": len(docs),
+            "pipelines_loaded": list(app.state.chains.keys()),
             "chunking_stats": {
                 "fixed_512": processor.get_chunk_stats(fixed_chunks),
                 "recursive_1024": processor.get_chunk_stats(recursive_chunks),
@@ -279,15 +308,20 @@ async def evaluate_all_pipelines(request: EvaluateRequest):
     try:
         vectorstores = app.state.vectorstores
 
-        # Run all 4 pipelines in parallel
-        logger.info("Running all 4 pipelines in parallel...")
-        results = await asyncio.gather(
-            run_pipeline_1(vectorstores[PIPELINE_1], request.question),
-            run_pipeline_2(vectorstores[PIPELINE_2], request.question),
-            run_pipeline_3(vectorstores[PIPELINE_3], request.question),
-            run_pipeline_4(vectorstores[PIPELINE_4], request.question),
-            return_exceptions=True,
-        )
+        # Run only the pipelines that were successfully loaded (some may be missing
+        # if their embedding API was unavailable at upload time)
+        pipeline_runners = {
+            PIPELINE_1: run_pipeline_1,
+            PIPELINE_2: run_pipeline_2,
+            PIPELINE_3: run_pipeline_3,
+            PIPELINE_4: run_pipeline_4,
+        }
+        logger.info(f"Running {len(vectorstores)} available pipelines in parallel...")
+        tasks = [
+            pipeline_runners[name](vectorstores[name], request.question)
+            for name in vectorstores
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
 
         # Separate successful results from errors
         pipeline_results = {}

@@ -2,7 +2,8 @@ import os
 from typing import List, Dict
 from dotenv import load_dotenv
 
-from langchain_openai import ChatOpenAI
+# from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough
@@ -51,10 +52,10 @@ def build_pipeline_1(vectorstore: VectorStore):
         search_kwargs={"k": 4},
     )
 
-    llm = ChatOpenAI(
-        model="gpt-4o-mini",
+    llm = ChatGoogleGenerativeAI(
+        model="gemini-2.0-flash",
         temperature=0,
-        api_key=os.getenv("OPENAI_API_KEY"),
+        google_api_key=os.getenv("GOOGLE_API_KEY"),
     )
 
     # LCEL chain — data flows left to right through the pipe operator

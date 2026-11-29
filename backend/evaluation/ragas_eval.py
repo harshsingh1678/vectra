@@ -18,7 +18,7 @@ from ragas.metrics import (
 )
 from ragas.llms import LangchainLLMWrapper
 from ragas.embeddings import LangchainEmbeddingsWrapper
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
 
 load_dotenv()
 
@@ -29,18 +29,19 @@ def get_ragas_config():
     RAGAS 0.4.x requires explicit LLM and embeddings configuration.
     """
     llm = LangchainLLMWrapper(
-        ChatOpenAI(
-            model="gpt-4o-mini",
-            temperature=0,
-            api_key=os.getenv("OPENAI_API_KEY"),
-        )
+    ChatGoogleGenerativeAI(
+        model="gemini-2.0-flash",
+        temperature=0,
+        google_api_key=os.getenv("GOOGLE_API_KEY"),
     )
+)
 
-    embeddings = LangchainEmbeddingsWrapper(
-        OpenAIEmbeddings(
-            api_key=os.getenv("OPENAI_API_KEY"),
-        )
+embeddings = LangchainEmbeddingsWrapper(
+    GoogleGenerativeAIEmbeddings(
+        model="models/text-embedding-004",
+        google_api_key=os.getenv("GOOGLE_API_KEY"),
     )
+)
 
     return llm, embeddings
 

@@ -4,7 +4,8 @@ from dotenv import load_dotenv
 
 from langchain_community.embeddings import HuggingFaceBgeEmbeddings
 from langchain_community.cross_encoders import HuggingFaceCrossEncoder
-from langchain_openai import ChatOpenAI
+# from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough
@@ -100,10 +101,10 @@ def build_pipeline_3(vectorstore: VectorStore):
         base_retriever=base_retriever,
     )
 
-    llm = ChatOpenAI(
-        model="gpt-4o-mini",
-        temperature=0,
-        api_key=os.getenv("OPENAI_API_KEY"),
+    llm = ChatGoogleGenerativeAI(
+    model="gemini-2.0-flash",
+    temperature=0,
+    google_api_key=os.getenv("GOOGLE_API_KEY"),
     )
 
     chain = (

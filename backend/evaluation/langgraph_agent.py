@@ -4,7 +4,7 @@ import re
 from typing import TypedDict, Dict
 from dotenv import load_dotenv
 
-from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import StateGraph, END
 
 load_dotenv()
@@ -35,10 +35,10 @@ def analyze_scores(state: EvaluatorState) -> Dict:
     """
     print("Node 1: Analyzing RAGAS scores...")
 
-    llm = ChatOpenAI(
-        model="gpt-4o",
-        temperature=0,
-        api_key=os.getenv("OPENAI_API_KEY"),
+    llm = ChatGoogleGenerativeAI(
+    model="gemini-2.0-flash",
+    temperature=0,
+    google_api_key=os.getenv("GOOGLE_API_KEY"),
     )
 
     scores_summary = json.dumps(state["pipeline_scores"], indent=2)
@@ -122,10 +122,10 @@ def generate_recommendation(state: EvaluatorState) -> Dict:
     """
     print("Node 3: Generating recommendation...")
 
-    llm = ChatOpenAI(
-        model="gpt-4o",
-        temperature=0,
-        api_key=os.getenv("OPENAI_API_KEY"),
+    llm = ChatGoogleGenerativeAI(
+    model="gemini-2.0-flash",
+    temperature=0,
+    google_api_key=os.getenv("GOOGLE_API_KEY"),
     )
 
     response = llm.invoke(f"""

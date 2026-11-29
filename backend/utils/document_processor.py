@@ -5,7 +5,8 @@ from dotenv import load_dotenv
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_experimental.text_splitter import SemanticChunker
-from langchain_openai import OpenAIEmbeddings
+# from langchain_openai import OpenAIEmbeddings
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_core.documents import Document
 
 load_dotenv()
@@ -18,8 +19,13 @@ class DocumentProcessor:
     """
 
     def __init__(self):
-        self.embeddings = OpenAIEmbeddings(
-            api_key=os.getenv("OPENAI_API_KEY")
+        # self.embeddings = OpenAIEmbeddings(
+        #     api_key=os.getenv("OPENAI_API_KEY")
+        # )
+
+        self.embeddings = GoogleGenerativeAIEmbeddings(
+        model="models/text-embedding-004",
+        google_api_key=os.getenv("GOOGLE_API_KEY"),
         )
 
     def load_pdf(self, file_path: str) -> List[Document]:
@@ -96,14 +102,18 @@ class DocumentProcessor:
         Returns:
             List of chunked Document objects
         """
-        splitter = SemanticChunker(
-            embeddings=self.embeddings,
-            breakpoint_threshold_type="percentile",
-            breakpoint_threshold_amount=95,
-        )
-        chunks = splitter.split_documents(docs)
-        print(f"Semantic chunking: {len(chunks)} chunks")
-        return chunks
+        try:
+            splitter = SemanticChunker(
+                embeddings=self.embeddings,
+                breakpoint_threshold_type="percentile",
+                breakpoint_threshold_amount=95,
+            )
+            chunks = splitter.split_documents(docs)
+            print(f"Semantic chunking: {len(chunks)} chunks")
+            return chunks
+        except Exception as e:
+            print(f"Semantic chunking failed ({e}), falling back to recursive chunking")
+            return self.chunk_recursive(docs)
 
     def get_chunk_stats(self, chunks: List[Document]) -> Dict:
         """
