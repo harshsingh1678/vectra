@@ -87,6 +87,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
+EVALUATION_TIMEOUT = (10, 900)
 
 # ── Helper Functions ───────────────────────────────────────────────────────────
 def upload_file(file):
@@ -98,7 +99,11 @@ def upload_file(file):
 
 def evaluate(question, ground_truth):
     payload = {"question": question, "ground_truth": ground_truth}
-    response = requests.post(f"{BACKEND_URL}/evaluate", json=payload, timeout=300)
+    response = requests.post(
+        f"{BACKEND_URL}/evaluate",
+        json=payload,
+        timeout=EVALUATION_TIMEOUT,
+    )
     if not response.ok:
         try:
             body = response.json()
@@ -337,7 +342,10 @@ with col_main:
 
     # ── Run Pipelines ──────────────────────────────────────────────────────────
     if run_button and question:
-        with st.spinner("⚡ Running all 4 pipelines in parallel... (this takes 1-2 minutes)"):
+        with st.spinner(
+            "⚡ Running available pipelines and evaluation... "
+            "(this may take several minutes)"
+        ):
             try:
                 result = evaluate(question, ground_truth)
                 st.session_state["eval_result"] = result
