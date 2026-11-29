@@ -317,19 +317,24 @@ async def evaluate_all_pipelines(request: EvaluateRequest):
             PIPELINE_4: run_pipeline_4,
         }
         logger.info(f"Running {len(vectorstores)} available pipelines in parallel...")
+        pipeline_names = list(vectorstores)
         tasks = [
             pipeline_runners[name](vectorstores[name], request.question)
-            for name in vectorstores
+            for name in pipeline_names
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         # Separate successful results from errors
         pipeline_results = {}
+        pipeline_errors = {}
         valid_results = []
 
-        for result in results:
+        for pipeline_name, result in zip(pipeline_names, results):
             if isinstance(result, Exception):
-                logger.error(f"Pipeline error: {result}")
+                pipeline_errors[pipeline_name] = (
+                    f"{type(result).__name__}: {result}"
+                )
+                logger.error("Pipeline %s failed: %s", pipeline_name, result)
             else:
                 pipeline_results[result["pipeline_name"]] = {
                     "answer": result["answer"],
@@ -341,8 +346,11 @@ async def evaluate_all_pipelines(request: EvaluateRequest):
 
         if not valid_results:
             raise HTTPException(
-                status_code=500,
-                detail="All pipelines failed to produce results"
+                status_code=502,
+                detail={
+                    "message": "All available pipelines failed to produce results",
+                    "pipeline_errors": pipeline_errors,
+                },
             )
 
         # Run RAGAS evaluation if ground truth is provided

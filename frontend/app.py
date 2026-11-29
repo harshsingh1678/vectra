@@ -99,7 +99,32 @@ def upload_file(file):
 def evaluate(question, ground_truth):
     payload = {"question": question, "ground_truth": ground_truth}
     response = requests.post(f"{BACKEND_URL}/evaluate", json=payload, timeout=300)
-    response.raise_for_status()
+    if not response.ok:
+        try:
+            body = response.json()
+            detail = (
+                body.get("detail", response.text)
+                if isinstance(body, dict)
+                else body
+            )
+        except ValueError:
+            detail = response.text or response.reason
+
+        if isinstance(detail, dict):
+            message = detail.get("message", "Backend evaluation failed")
+            errors = detail.get("pipeline_errors", {})
+            if errors:
+                details = "; ".join(
+                    f"{pipeline}: {error}" for pipeline, error in errors.items()
+                )
+                detail = f"{message}: {details}"
+            else:
+                detail = str(detail)
+
+        raise requests.HTTPError(
+            f"Backend returned HTTP {response.status_code}: {detail}",
+            response=response,
+        )
     return response.json()
 
 def make_individual_radar_chart(pipeline_name, scores, color):
@@ -317,9 +342,18 @@ with col_main:
                 result = evaluate(question, ground_truth)
                 st.session_state["eval_result"] = result
                 st.session_state["last_question"] = question
+            except requests.ConnectionError as e:
+                st.error(f"Could not connect to the backend: {e}")
+                st.info(
+                    "Make sure the backend is running: "
+                    "python -m uvicorn backend.main:app --reload --port 8000"
+                )
+            except requests.Timeout as e:
+                st.error(f"Evaluation timed out: {e}")
+            except requests.HTTPError as e:
+                st.error(f"Evaluation failed: {e}")
             except Exception as e:
                 st.error(f"Evaluation failed: {str(e)}")
-                st.info("Make sure the backend is running: python -m uvicorn backend.main:app --reload --port 8000")
 
     # ── Results ────────────────────────────────────────────────────────────────
     if "eval_result" in st.session_state:
