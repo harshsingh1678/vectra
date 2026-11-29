@@ -29,19 +29,19 @@ def get_ragas_config():
     RAGAS 0.4.x requires explicit LLM and embeddings configuration.
     """
     llm = LangchainLLMWrapper(
-    ChatGoogleGenerativeAI(
-        model="gemini-2.0-flash",
-        temperature=0,
-        google_api_key=os.getenv("GOOGLE_API_KEY"),
+        ChatGoogleGenerativeAI(
+            model="gemini-3.8-flash",
+            temperature=0,
+            google_api_key=os.getenv("GOOGLE_API_KEY"),
+        )
     )
-)
 
-embeddings = LangchainEmbeddingsWrapper(
-    GoogleGenerativeAIEmbeddings(
-        model="models/text-embedding-004",
-        google_api_key=os.getenv("GOOGLE_API_KEY"),
+    embeddings = LangchainEmbeddingsWrapper(
+        GoogleGenerativeAIEmbeddings(
+            model="models/text-embedding-004",
+            google_api_key=os.getenv("GOOGLE_API_KEY"),
+        )
     )
-)
 
     return llm, embeddings
 

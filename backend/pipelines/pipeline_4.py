@@ -69,7 +69,7 @@ def build_pipeline_4(vectorstore: VectorStore):
     )
 
     llm = ChatGoogleGenerativeAI(
-    model="gemini-2.0-flash",
+    model="gemini-3.8-flash",
     temperature=0,
     google_api_key=os.getenv("GOOGLE_API_KEY"),
     )

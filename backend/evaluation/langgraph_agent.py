@@ -36,7 +36,7 @@ def analyze_scores(state: EvaluatorState) -> Dict:
     print("Node 1: Analyzing RAGAS scores...")
 
     llm = ChatGoogleGenerativeAI(
-    model="gemini-2.0-flash",
+    model="gemini-3.8-flash",
     temperature=0,
     google_api_key=os.getenv("GOOGLE_API_KEY"),
     )
@@ -123,7 +123,7 @@ def generate_recommendation(state: EvaluatorState) -> Dict:
     print("Node 3: Generating recommendation...")
 
     llm = ChatGoogleGenerativeAI(
-    model="gemini-2.0-flash",
+    model="gemini-3.8-flash",
     temperature=0,
     google_api_key=os.getenv("GOOGLE_API_KEY"),
     )
